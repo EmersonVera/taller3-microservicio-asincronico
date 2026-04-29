@@ -1,0 +1,214 @@
+version: '3.8'
+
+services:
+
+  # ─── Infraestructura ──────────────────────────────────────────────────────
+  rabbitmq:
+    image: rabbitmq:3.12-management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"       # AMQP
+      - "15672:15672"     # Panel de administración web
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    networks:
+      - microservices_net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  db_clientes:
+    image: postgres:15
+    container_name: db_clientes
+    environment:
+      POSTGRES_DB: db_clientes
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - db_clientes_data:/var/lib/postgresql/data
+    networks:
+      - microservices_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  db_puntos:
+    image: postgres:15
+    container_name: db_puntos
+    environment:
+      POSTGRES_DB: db_puntos
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - db_puntos_data:/var/lib/postgresql/data
+    networks:
+      - microservices_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  db_envios:
+    image: postgres:15
+    container_name: db_envios
+    environment:
+      POSTGRES_DB: db_envios
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - db_envios_data:/var/lib/postgresql/data
+    networks:
+      - microservices_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  db_emails:
+    image: postgres:15
+    container_name: db_emails
+    environment:
+      POSTGRES_DB: db_emails
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - db_emails_data:/var/lib/postgresql/data
+    networks:
+      - microservices_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ─── Microservicios ───────────────────────────────────────────────────────
+  cliente-service:
+    build: ./cliente-service
+    container_name: cliente-service
+    command: gunicorn cliente_service.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 120
+    ports:
+      - "8001:8000"
+    environment:
+      DB_NAME: db_clientes
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_HOST: db_clientes
+      DB_PORT: 5432
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: guest
+      RABBITMQ_PASS: guest
+      DJANGO_SETTINGS_MODULE: cliente_service.settings
+      SECRET_KEY: "cliente-service-super-secret-key-2024"
+    depends_on:
+      db_clientes:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - microservices_net
+    restart: on-failure
+
+  puntos-service:
+    build: ./puntos-service
+    container_name: puntos-service
+    command: python manage.py consumir_eventos
+    environment:
+      DB_NAME: db_puntos
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_HOST: db_puntos
+      DB_PORT: 5432
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: guest
+      RABBITMQ_PASS: guest
+      DJANGO_SETTINGS_MODULE: puntos_service.settings
+      SECRET_KEY: "puntos-service-super-secret-key-2024"
+    depends_on:
+      db_puntos:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - microservices_net
+    restart: on-failure
+
+  envios-service:
+    build: ./envios-service
+    container_name: envios-service
+    command: python manage.py consumir_eventos
+    environment:
+      DB_NAME: db_envios
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_HOST: db_envios
+      DB_PORT: 5432
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: guest
+      RABBITMQ_PASS: guest
+      DJANGO_SETTINGS_MODULE: envios_service.settings
+      SECRET_KEY: "envios-service-super-secret-key-2024"
+    depends_on:
+      db_envios:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - microservices_net
+    restart: on-failure
+
+  email-service:
+    build: ./email-service
+    container_name: email-service
+    command: python manage.py consumir_eventos
+    environment:
+      DB_NAME: db_emails
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_HOST: db_emails
+      DB_PORT: 5432
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: guest
+      RABBITMQ_PASS: guest
+      DJANGO_SETTINGS_MODULE: email_service.settings
+      SECRET_KEY: "email-service-super-secret-key-2024"
+    depends_on:
+      db_emails:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - microservices_net
+    restart: on-failure
+
+  frontend:
+    build: ./frontend
+    container_name: frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - cliente-service
+    networks:
+      - microservices_net
+    restart: on-failure
+
+networks:
+  microservices_net:
+    driver: bridge
+
+volumes:
+  db_clientes_data:
+  db_puntos_data:
+  db_envios_data:
+  db_emails_data:
